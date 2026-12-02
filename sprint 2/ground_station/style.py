@@ -89,6 +89,19 @@ QFrame#bar QPushButton[variant="primary"]:enabled:hover {{ background: {BAR}; co
 QFrame#bar QPushButton[variant="rec-on"], QFrame#bar QPushButton[variant="rec-on"]:enabled:hover {{
   background: {BAD}; border-color: {BAD}; color: #fff; }}
 
+/* Live / Logs tabs in the top bar */
+QFrame#bar QPushButton#tab, QFrame#bar QPushButton#tab:enabled:hover {{
+  background: {BAR}; color: {BAR_DIM}; border: none; border-right: 1px solid {BAR_RULE};
+  border-bottom: 2px solid {BAR}; padding: 0 20px; min-height: 50px; }}
+QFrame#bar QPushButton#tab:enabled:hover {{ color: {BAR_TEXT}; }}
+QFrame#bar QPushButton#tab:checked {{ color: {BAR_TEXT}; border-bottom: 2px solid {BAR_TEXT}; }}
+
+/* Toggle chips (Logs tab plot picker): filled = on */
+QPushButton[variant="toggle"] {{ padding: 6px 8px; font-size: 10px; text-align: left; border-color: {HAIR}; color: {DIM}; }}
+QPushButton[variant="toggle"]:checked {{ background: {INK}; color: {BG}; border-color: {INK}; }}
+QPushButton[variant="toggle"]:enabled:hover {{ border-color: {INK}; color: {INK}; background: {BG}; }}
+QPushButton[variant="toggle"]:checked:enabled:hover {{ background: {DIM}; color: {BG}; border-color: {DIM}; }}
+
 /* Inputs */
 QSpinBox, QDoubleSpinBox, QComboBox {{
   font-family: "JetBrains Mono", "SF Mono", Menlo; font-size: 12px; color: {INK};
@@ -136,6 +149,14 @@ QLabel[role="group"] {{ color: {DIM}; border-bottom: 1px solid {INK}; padding: 1
 QListWidget#log {{ border: none; background: {BG}; outline: none; }}
 QListWidget#log::item {{ border-bottom: 1px solid {GRID}; padding: 0; }}
 QListWidget#log::item:selected {{ background: {SUNK}; }}
+QListWidget#loglist {{ border: none; background: {BG}; outline: none; }}
+QListWidget#loglist::item {{ border-bottom: 1px solid {GRID}; padding: 8px 4px; color: {INK}; }}
+QListWidget#loglist::item:hover {{ background: {SUNK}; }}
+QListWidget#loglist::item:selected {{ background: {INK}; color: {BG}; }}
+QWidget#logside {{ background: {BG}; border: none; border-right: 1px solid {INK}; }}
+QFrame#logbar {{ background: {BG}; border: none; border-bottom: 1px solid {INK}; }}
+QFrame#logplot {{ background: {BG}; border: none; border-bottom: 1px solid {HAIR}; }}
+QScrollArea#logscroll, QWidget#logplots {{ background: {BG}; border: none; }}
 
 QScrollBar:vertical {{ width: 8px; background: transparent; margin: 0; }}
 QScrollBar::handle:vertical {{ background: {HAIR}; min-height: 30px; }}

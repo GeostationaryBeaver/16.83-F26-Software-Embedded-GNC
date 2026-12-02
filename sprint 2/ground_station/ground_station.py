@@ -9,6 +9,7 @@ the hopper going FAILSAFE.
 
 Run:  python ground_station.py [--port /dev/cu.usbmodem...]
 Esc = E-stop. Closing the window disarms the hopper (valve shut) before letting go.
+Every connection's telemetry is logged to recordings/ and can be plotted in the Logs tab.
 
 Requires: PySide6, pyqtgraph, numpy, pyserial (see requirements.txt)
 """
@@ -27,12 +28,14 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QDoubleSpinBox, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QDoubleSpinBox, QListWidget, QListWidgetItem, QMainWindow,
+                               QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
 import link as linkmod
 import style as S
+from log_viewer import LogViewer
 from protocol import (ABORTS, CAL_AUTO, CAL_CLEAR, CAL_NONE, CAL_PTRANGE, CAL_SPAN, CAL_ZERO, CTRL_MANUAL,
                       CTRL_MODES, DEFAULT_PROFILE, FLAG_AUTOCAL, FLAG_DUAL_I2C, FLAG_POWER_CAUSE_MASK,
                       FLAG_POWER_CAUSE_SHIFT, FLAG_POWER_LATCH, FLAG_POWER_TRIP, FLAG_SERVO_OFF,
@@ -49,6 +52,7 @@ HISTORY_CAP = 8192    # samples kept per channel (160 s at 50 Hz); must hold WIN
 LOG_MAX = 300         # event log rows kept
 LIVE_AGE_S = 0.5      # telemetry older than this = "No telemetry"
 SIDE_WIDTH = 360
+FLUSH_S = 1.0         # the open log is flushed to disk this often (a crash loses at most this)
 # Gains panel: (group, [(key, label, decimals, step), ...]). Two per row.
 GAIN_GROUPS = [
     ("Both controllers", [("hover_pct", "Hover %", 1, 1.0)]),
@@ -58,7 +62,6 @@ GAIN_GROUPS = [
     ("Cascade · v_z → valve", [("vel_kp", "Kp", 3, 1.0), ("vel_ki", "Ki", 3, 1.0),
                                ("vel_kd", "Kd", 3, 0.5), ("vel_i_max", "I max", 1, 1.0)]),
 ]
-TX_POWERS = [("Full power", 0), ("20 dBm", 20), ("15 dBm", 15), ("10 dBm", 10), ("5 dBm", 5), ("2 dBm", 2)]
 
 RAD2DEG = 180 / math.pi
 # Anything here can be picked in a plot. (name, unit, getter, decimals)
@@ -239,6 +242,7 @@ class Plot(QFrame):
         for ax in (left, bottom_ax):
             ax.setStyle(tickLength=0, tickTextOffset=8, tickFont=tick_font, hideOverlappingLabels=False)
             ax.setTextPen(pg.mkPen(S.FAINT))
+            ax.setZValue(-1)       # grid behind the trace: a flat trace on a grid line stays visible
         left.setPen(pg.mkPen(S.GRID))
         left.setGrid(255)          # grid lines in the GRID colour
         left.setWidth(56)
@@ -303,7 +307,8 @@ class GroundStation(QMainWindow):
         self.gains_pending_shown = False
         self.history = History(len(CHANNELS))
         self.overflow = 0      # link.overflow already reported
-        self.recording = None  # [file, csv writer, path, rows]
+        self.recording = None  # [file, csv writer, path, rows, start time.monotonic()], one per connection
+        self.last_flush = 0.0
         self.go_sent = 0.0     # time.monotonic() of the last GO, to spot a refused one
         self.ground_mac = board_mac("GROUND_MAC")
         self.hopper_mac = board_mac("HOPPER_MAC")
@@ -314,9 +319,12 @@ class GroundStation(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(self._build_header())
-        body = QHBoxLayout()
+        self.pages = QStackedWidget()
+        outer.addWidget(self.pages, 1)
+        live = QWidget(objectName="root")
+        body = QHBoxLayout(live)
+        body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
-        outer.addLayout(body, 1)
 
         plots = QWidget(objectName="plots")
         grid = QGridLayout(plots)
@@ -329,6 +337,9 @@ class GroundStation(QMainWindow):
             self.plots.append(p)
         body.addWidget(plots, 1)
         body.addWidget(self._build_side())
+        self.pages.addWidget(live)
+        self.logs_view = LogViewer(RECORDINGS_DIR, SIDE_WIDTH)
+        self.pages.addWidget(self.logs_view)
 
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.estop, context=Qt.ApplicationShortcut)
         self.timer = QTimer(self, timeout=self.tick)
@@ -352,6 +363,16 @@ class GroundStation(QMainWindow):
         bl.addWidget(label("→", size=14))
         bl.addWidget(label("HOPPER GS", size=12, weight=QFont.DemiBold, spacing=0.08))
         lay.addWidget(brand)
+
+        # Live / Logs tabs. Esc is an application shortcut, so E-stop works from either
+        self.tabs = QButtonGroup(self)
+        for i, name in enumerate(["Live", "Logs"]):
+            tab = QPushButton(name.upper(), objectName="tab", checkable=True, checked=i == 0)
+            tab.setCursor(Qt.PointingHandCursor)
+            tab.setFont(S.label_font())
+            self.tabs.addButton(tab, i)
+            lay.addWidget(tab)
+        self.tabs.idClicked.connect(self.show_page)
 
         self.stats = {}
         for key in ["State", "Valve", "Rx rate", "Last pkt", "Lost", "RTT", "Signal", "Hopper T+"]:
@@ -385,9 +406,11 @@ class GroundStation(QMainWindow):
         refresh.setToolTip("Look for boards again")
         refresh.clicked.connect(lambda: self.refresh_ports())
         cl.addWidget(refresh)
-        self.record_btn = button("Record")
-        self.record_btn.clicked.connect(self.toggle_recording)
-        cl.addWidget(self.record_btn)
+        self.rec_label = QLabel()
+        self.rec_label.setFont(S.label_font())
+        self.rec_label.setToolTip("Every connection is logged to recordings/ and saved when it ends. "
+                                  "See the Logs tab")
+        cl.addWidget(self.rec_label)
         self.connect_btn = button("Connect", "primary")
         self.connect_btn.clicked.connect(lambda: self.disconnect() if self.link else self.connect())
         cl.addWidget(self.connect_btn)
@@ -449,17 +472,6 @@ class GroundStation(QMainWindow):
         self.valve_label.setFixedWidth(44)
         self.valve_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row.addWidget(self.valve_label)
-        body.addLayout(row)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        k = caps("Radio")
-        k.setFixedWidth(64)
-        row.addWidget(k)
-        self.txpow = QComboBox()
-        for name, dbm in TX_POWERS:
-            self.txpow.addItem(name, dbm)
-        self.txpow.currentIndexChanged.connect(self.set_tx_power)
-        row.addWidget(self.txpow, 1)
         body.addLayout(row)
         lay.addWidget(sec)
 
@@ -687,29 +699,30 @@ class GroundStation(QMainWindow):
         except Exception as e:  # pyserial raises several types for a busy or missing port
             self.log(f"Can't open {device}: {e}", True)
             return
+        # tx_power 0 = the hopper's radio at full power (there's no control for it any more)
         self.link.set_command(arm=False, estop=False, go=False, valve_pct=0, cal_op=CAL_NONE,
-                              tx_power=self.txpow.currentData(), ctrl_mode=self.ctrl_box.currentData(),
+                              tx_power=0, ctrl_mode=self.ctrl_box.currentData(),
                               **self.profile_command())
         self.latest, self.last_seq, self.lost, self.cal_synced, self.overflow = None, None, 0, False, 0
         self.hopper_gains = None
         self.set_connected(True)
         self.log(f"Connected to the ground board on {device}")
+        self.start_recording()
 
     def disconnect(self, why=None):
         if self.link:
             self.link.close()
             self.link = None
-        if self.recording:
-            self.toggle_recording()
         self.set_connected(False)
         self.log(why or "Disconnected: hopper disarmed, valve shut")
+        self.stop_recording()
 
     def set_connected(self, on):
         self.connect_btn.setText("DISCONNECT" if on else "CONNECT")
         S.set_variant(self.connect_btn, None if on else "primary")
         self.port_box.setEnabled(not on)
-        for w in [self.arm_btn, self.estop_btn, self.valve_slider, self.txpow, self.cal_range, self.pt_range_psi, self.cal_zero, self.span_psi,
-                  self.cal_span, self.cal_laser, self.cal_clear, self.record_btn,
+        for w in [self.arm_btn, self.estop_btn, self.valve_slider, self.cal_range, self.pt_range_psi, self.cal_zero, self.span_psi,
+                  self.cal_span, self.cal_laser, self.cal_clear,
                   self.ctrl_box, *self.profile.values()]:
             w.setEnabled(on)
         self.update_controls()
@@ -791,12 +804,6 @@ class GroundStation(QMainWindow):
             self.log("GO")
         self.update_controls()
 
-    def set_tx_power(self):
-        dbm = self.txpow.currentData()
-        if self.link:
-            self.link.set_command(tx_power=dbm)
-            self.log("Hopper radio power " + (f"{dbm} dBm" if dbm else "full"))
-
     def calibrate(self, op, value, description):
         seq = self.link.command().cal_seq % 255 + 1  # never 0, the hopper's ack after boot
         self.link.set_command(cal_op=op, cal_seq=seq, cal_value=value)
@@ -868,22 +875,57 @@ class GroundStation(QMainWindow):
         self.gains_status.setText("" if not self.link else "WAITING…" if not have else "SENDING…" if pending
                                   else f"{len(edited)} EDITED" if edited else "IN USE")
 
-    def toggle_recording(self):
-        if not self.recording:
+    # ---- logging: one CSV per connection ----
+    def start_recording(self):
+        try:
             RECORDINGS_DIR.mkdir(exist_ok=True)
-            path = RECORDINGS_DIR / f"hopper_{datetime.now():%Y-%m-%dT%H-%M-%S}.csv"
-            f = open(path, "w", newline="")
-            w = csv.writer(f)
-            w.writerow(CSV_HEAD)
-            self.recording = [f, w, path, 0]
-            self.log(f"Recording to {path.name}")
-        else:
-            f, _, path, rows = self.recording
+            stem = f"hopper_{datetime.now():%Y-%m-%dT%H-%M-%S}"
+            path = RECORDINGS_DIR / f"{stem}.csv"
+            for i in range(2, 100):  # reconnected within the same second
+                if not path.exists():
+                    break
+                path = RECORDINGS_DIR / f"{stem}_{i}.csv"
+            f = open(path, "x", newline="")  # "x": never overwrite a log
+        except OSError as e:
+            self.log(f"Can't start the log: {e}. Telemetry is NOT being saved", True)
+            return
+        w = csv.writer(f)
+        w.writerow(CSV_HEAD)
+        self.recording = [f, w, path, 0, time.monotonic()]
+        self.last_flush = time.monotonic()
+        self.logs_view.set_active(path)
+        self.log(f"Logging to {path.name}")
+
+    def flush_recording(self):
+        if self.recording:
+            try:
+                self.recording[0].flush()
+            except OSError as e:
+                self.log(f"Log write failed: {e}", True)
+            self.last_flush = time.monotonic()
+
+    def stop_recording(self):
+        if not self.recording:
+            return
+        f, _, path, rows, _ = self.recording
+        self.recording = None
+        self.logs_view.set_active(None)
+        try:
             f.close()
-            self.recording = None
-            self.log(f"Recording saved, {rows} rows: {path}")
-        self.record_btn.setText("● STOP + SAVE" if self.recording else "RECORD")
-        S.set_variant(self.record_btn, "rec-on" if self.recording else None)
+        except OSError as e:
+            self.log(f"Log write failed: {e}", True)
+        if rows == 0:  # connected but nothing heard: no point keeping a header-only file
+            path.unlink(missing_ok=True)
+            self.log("No telemetry this connection: no log kept")
+        else:
+            self.log(f"Log saved, {rows} rows: {path.name} (Logs tab)")
+        self.logs_view.refresh()
+
+    def show_page(self, i):
+        if i == 1:
+            self.flush_recording()  # so the log being written shows up to date
+            self.logs_view.refresh()
+        self.pages.setCurrentIndex(i)
 
     # ---- telemetry ----
     def on_packet(self, t):
@@ -971,6 +1013,8 @@ class GroundStation(QMainWindow):
             if not self.link.alive:
                 self.link = None
                 self.disconnect("Link closed")
+        if self.recording and time.monotonic() - self.last_flush > FLUSH_S:
+            self.flush_recording()
         self.render()
 
     def render(self):
@@ -999,6 +1043,12 @@ class GroundStation(QMainWindow):
         text = "Link live" if live else "No telemetry" if self.link else "Disconnected"
         set_text(self.status, f"<span style='color:{dot}'>■</span>&nbsp;&nbsp;"
                             f"<span style='color:{S.BAR_TEXT if live else S.BAR_DIM}'>{text.upper()}</span>")
+        if self.recording:
+            secs = int(now - self.recording[4])
+            set_text(self.rec_label, f"<span style='color:{S.BAD}'>●</span>&nbsp;"
+                                     f"<span style='color:{S.BAR_TEXT}'>REC {secs // 60}:{secs % 60:02d}</span>")
+        else:
+            set_text(self.rec_label, f"<span style='color:{S.BAR_DIM}'>NOT LOGGING</span>")
 
         if t:
             for bit, name_, chip in self.chips:

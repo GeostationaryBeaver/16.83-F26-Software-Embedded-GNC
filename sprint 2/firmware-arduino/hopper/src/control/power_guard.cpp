@@ -51,9 +51,14 @@ void power_guard_update(uint32_t now_ms, float v, float pt_ma, bool can_cut, boo
   }
   if (held(v >= SERVO_V_ABSENT && v < PG_LOW_V, now_ms, &s_low_ms, PG_LOW_MS)) trip(now_ms, PG_CAUSE_LOW);
   if (held(v > PG_HIGH_V, now_ms, &s_high_ms, PG_HIGH_MS)) trip(now_ms, PG_CAUSE_HIGH);
-  if (pt_ma > PRESSURE_MA_PRESENT && pt_ma < PRESSURE_MA_FAULT) s_pt_seen = true;
-  bool starved = s_pt_seen && v > SERVO_V_ABSENT && pt_ma < PG_LOOP_MA;
-  if (held(starved, now_ms, &s_loop_ms, PG_LOOP_MS)) trip(now_ms, PG_CAUSE_LOOP);
+  // Only when a transmitter is actually fitted. With none on the board A0 floats, and a float
+  // that happens to sit above 3.5 mA latches s_pt_seen for good (nothing clears it) - the next
+  // 2 s below 3.3 mA then trips, blaming the servo supply for an input that was never wired.
+  if (PRESSURE_PT_FITTED) {
+    if (pt_ma > PRESSURE_MA_PRESENT && pt_ma < PRESSURE_MA_FAULT) s_pt_seen = true;
+    bool starved = s_pt_seen && v > SERVO_V_ABSENT && pt_ma < PG_LOOP_MA;
+    if (held(starved, now_ms, &s_loop_ms, PG_LOOP_MS)) trip(now_ms, PG_CAUSE_LOOP);
+  }
 
   if (!s_trip) return;
 

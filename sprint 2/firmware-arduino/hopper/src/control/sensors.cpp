@@ -2,7 +2,7 @@
 #include "sensors.h"
 #include "../drivers/pins.h"
 #include "../drivers/i2c_bus.h"
-#include "../drivers/laser.h"
+#include "../drivers/range.h"  // the fitted range sensor: VL53L0X or LIDAR-Lite v4
 #include "../drivers/temp_probe.h"
 #include "../drivers/pressure.h"
 #include "../drivers/servo.h"
@@ -61,7 +61,7 @@ static void read_imu(uint32_t now_ms) {
 static void read_laser(uint32_t now_ms) {
   if (!s.laser_ok || !due(now_ms, &s_laser_ms, i2c_bus_dual() ? 10u : 33u)) return;
   uint16_t mm;
-  laser_result_t r = laser_read(&mm);
+  laser_result_t r = range_read(&mm);
   if (r == LASER_NO_DATA) return;
   if (r == LASER_ERROR || r == LASER_STALLED) {
     if (r == LASER_ERROR) s.i2c_errors++;
@@ -90,7 +90,7 @@ static void retry(uint32_t now_ms) {
   }
   if (!s.laser_ok) {
     i2c_bus_restart(I2C_BUS_LASER);
-    s.laser_ok = laser_init();
+    s.laser_ok = range_init();
   }
 }
 
@@ -105,7 +105,7 @@ void sensors_init() {
     i2c_bus_use_shared();
     s.imu_ok = imu_init() && imu_steady(20);
   }
-  s.laser_ok = laser_init();
+  s.laser_ok = range_init();
   temp_probe_init();
   s.temp_ok = false;  // until the first good reading
   s.pt_ma_avg = pressure_read_ma();  // start the average at the real value, not 0

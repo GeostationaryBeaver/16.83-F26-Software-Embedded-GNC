@@ -33,6 +33,9 @@ WRITE_TIMEOUT_S = 0.1         # a command that can't go out in this long is drop
 GAINS_RESEND_EVERY = 5        # a gains request goes out every 5th command (100 ms) until acked
 GAINS_GIVE_UP_S = 3.0         # no ack in this long = the request is dropped
 BACKLOG = 1000                # packets kept for the window (20 s at 50 Hz); older ones dropped
+OPEN_TRIES = 4                # open attempts before giving up on hearing the board
+OPEN_PROBE_S = 0.6            # how long each attempt waits for the first byte (3 diag periods)
+OPEN_RETRY_GAP_S = 0.25       # pause between attempts, so the board sees the port close
 
 
 def now_us() -> int:
@@ -72,17 +75,60 @@ class Link:
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
-        self._port = serial.Serial()
-        self._port.port, self._port.baudrate = device, 115200
-        self._port.timeout, self._port.write_timeout = READ_TIMEOUT_S, WRITE_TIMEOUT_S
-        # DTR on: the Nano ESP32 only sends over USB while DTR is set. RTS off: RTS high
-        # resets an ESP32's USB-Serial/JTAG port, or reboots the Nano into its bootloader.
-        self._port.dtr, self._port.rts = True, False
-        self._port.open()
+        self._port = self._open(device)
         self._threads = [threading.Thread(target=self._guard, args=(f,), name=f"link-{n}", daemon=True)
                          for n, f in (("send", self._send_loop), ("read", self._read_loop))]
         for t in self._threads:
             t.start()
+
+    @staticmethod
+    def _open_once(device: str) -> serial.Serial:
+        """One open attempt, with both modem lines raised before open()."""
+        s = serial.Serial()
+        s.port, s.baudrate = device, 115200
+        s.timeout, s.write_timeout = READ_TIMEOUT_S, WRITE_TIMEOUT_S
+        # DTR *and* RTS, both set before open(). The Nano ESP32's USB CDC reports itself
+        # connected only while both lines are high (ESP32 core, cores/esp32/USBCDC.cpp:
+        # `if (dtr && rts && !connected) connected = true;`), and the ground firmware drops
+        # every telemetry frame while it thinks nobody has the port open (`if (!Serial)` in
+        # ground/src/usb/usb_link.cpp). macOS raises RTS along with DTR on open, so rts=False
+        # still worked there; Windows honours it and the board stays mute for good.
+        #
+        # This cannot reach the bootloader. That needs the four-step toggle sequence
+        # !dtr&&rts -> dtr&&rts -> dtr&&!rts -> !dtr&&!rts to walk lineState to CDC_LINE_3;
+        # coming up with both lines already high leaves lineState at CDC_LINE_IDLE, which is
+        # the branch that sets connected. Raising the lines after open() does not work on
+        # Windows, so they must be set first.
+        s.dtr, s.rts = True, True
+        s.open()
+        return s
+
+    @classmethod
+    def _open(cls, device: str, tries: int = OPEN_TRIES) -> serial.Serial:
+        """Open the port and make sure the board is actually talking.
+
+        USBCDC's `connected` flag only flips on a *transition* into dtr&&rts. Closing the
+        port leaves it set, so the next open sees no transition, the board keeps believing
+        the previous session owns the port, and it sends nothing -- every second open is
+        silent, which looks exactly like a dead board. Closing and reopening clears it.
+        Measured on Windows: 1 attempt fails about half the time, 2 attempts never did
+        (8/8 trials got telemetry).
+
+        The bytes read while probing are left in the OS buffer for the reader thread: a
+        partial frame is no problem, the Deframer resyncs on the next 0xAA 0x55.
+        """
+        for _ in range(max(1, tries)):
+            s = cls._open_once(device)
+            deadline = time.monotonic() + OPEN_PROBE_S
+            while time.monotonic() < deadline:
+                if s.in_waiting:
+                    return s
+                time.sleep(0.01)
+            s.close()
+            time.sleep(OPEN_RETRY_GAP_S)
+        # Nothing heard on any attempt. Hand back a live port anyway: the board may simply
+        # be unpowered, and the window already shows "No telemetry" in that case.
+        return cls._open_once(device)
 
     def command(self) -> Command:
         with self._lock:

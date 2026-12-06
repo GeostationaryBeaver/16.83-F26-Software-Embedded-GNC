@@ -8,9 +8,13 @@
 
 #include <stdint.h>
 
-// Fill these in with each board's MAC address. To read a board's MAC:
-//   python -m esptool --chip esp32s3 read-mac
-#define HOPPER_MAC  {0xE8, 0xF6, 0x0A, 0xD5, 0x14, 0x34}
+// Fill these in with each board's MAC address. A Nano ESP32 reports its MAC as its USB
+// serial number, so the easiest way is to plug the board in and run, from ground_station/:
+//   python board_macs.py                    # lists what is connected and what is set here
+//   python board_macs.py --set-hopper       # takes the one connected board's MAC
+// Or read it from the chip directly: python -m esptool --chip esp32s3 read-mac
+// Both copies of this file must stay identical, and both boards need reflashing after a change.
+#define HOPPER_MAC  {0x20, 0x6E, 0xF1, 0x30, 0x0D, 0x9C}
 #define GROUND_MAC  {0xE8, 0xF6, 0x0A, 0xD4, 0xD7, 0x24}
 
 #define RADIO_CHANNEL 1
@@ -118,11 +122,17 @@ typedef enum {
 } cal_op_t;
 
 // telemetry_data_t.health bits: set when that sensor is working
-#define HEALTH_LASER      0x01
+#define HEALTH_LASER      0x01  // the fitted range sensor is answering (either kind, see HEALTH_LIDAR)
 #define HEALTH_IMU        0x02
 #define HEALTH_TEMP       0x04
 #define HEALTH_PT         0x08  // pressure loop current above 3.5 mA
 #define HEALTH_SERVO_PWR  0x10  // servo rail above 4.5 V (UBEC working), and power protection not tripped
+// Which range sensor the hopper was built for, not a health bit: set whenever the firmware is
+// using the LIDAR-Lite v4 (RANGE_IS_LIDAR in drivers/pins.h), clear for the VL53L0X. It rides
+// in the health byte because that had spare bits and flags did not, so the packet keeps its
+// size and an older dashboard still decodes everything else. HEALTH_LASER still carries
+// whether that sensor is actually working.
+#define HEALTH_LIDAR      0x20
 
 // telemetry_data_t.flags bits
 #define FLAG_DUAL_I2C     0x01  // laser and IMU each on their own I2C controller

@@ -13,8 +13,21 @@ static const uint32_t I2C_FREQ_HZ = 100000;  // what every bench test used. Try 
 static const uint16_t I2C_TIMEOUT_MS = 5;
 
 static const uint8_t LASER_ADDR = 0x29;     // VL53L0X
+static const uint8_t LIDAR_ADDR = 0x62;     // LIDAR-Lite v4 (TG-AV-004 rev K, J7)
 static const uint8_t IMU_ADDR = 0x6A;       // LSM6DS3, SA0 to GND (as designed)
 static const uint8_t IMU_ADDR_ALT = 0x6B;   // LSM6DS3, SA0 high or floating
+
+// Which range sensor is fitted. Both drivers are always compiled (see drivers/range.h), so
+// neither path can rot, but only the selected one is ever talked to.
+//   false = VL53L0X on 0x29, 3V3, ~1.2 m range, ~30 Hz          (TG-AV-003 rev F)
+//   true  = LIDAR-Lite v4 on 0x62, 5 V from the 5 V UBEC,
+//           5 cm - 10 m, >200 Hz once configured                (TG-AV-004 rev K, J7)
+// Both sit on the same A4/A5 pins and the two addresses do not collide, so this picks which
+// sensor the firmware uses, not what the board is able to carry.
+// *** The LIDAR's minimum range is 5 cm, ABOVE the 3 cm touchdown test in control/flight.cpp.
+// The last 2 cm of a landing is dead reckoned by the Kalman filter from the IMU, which is
+// what touched_down() reads, so landing still works - but watch the first one. ***
+static const bool RANGE_IS_LIDAR = true;
 
 // DS18B20 data, R7 4.7k pull-up to 3V3
 static const uint8_t PIN_TEMP_OW = D4;
@@ -53,6 +66,13 @@ static const float PRESSURE_MA_SPAN = 16.0f;
 static const float PRESSURE_PSI_FULL_SCALE = 1000.0f;  // default: CAL_PTRANGE changes it (5000 for McMaster 3196K611)
 static const float PRESSURE_MA_PRESENT = 3.5f;  // below this the transmitter is off or unplugged
 static const float PRESSURE_MA_FAULT = 21.0f;   // above this: over range, or a short across R3
+// Is a transmitter actually wired to A0? With none fitted A0 floats, and a float that happens
+// to sit above PRESSURE_MA_PRESENT latches the power guard's "loop was healthy" flag for good
+// (nothing clears it); the next 2 s below PG_LOOP_MA then trips, and control.cpp reports that
+// as "no servo power" - blaming the UBEC for an input that was never connected.
+// *** Set this true once PT1 is wired to right screws 8/9. *** Left false, a pressure loop
+// that dies in flight will not trip the guard, and that protection is wanted back.
+static const bool PRESSURE_PT_FITTED = false;
 
 // Servo rail (UBEC 6 V) into A1 through R5 100k / R6 47k. Rev F has no arming plug: the
 // UBEC, and so the servo, is powered whenever the battery is in.

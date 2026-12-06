@@ -16,6 +16,7 @@
 #include "../calibration/calibration.h"
 #include "../drivers/i2c_bus.h"
 #include "../drivers/radio.h"
+#include "../drivers/range.h"
 #include "../drivers/servo.h"
 #include "../telemetry/telemetry.h"
 
@@ -128,7 +129,10 @@ static uint8_t valve_demand(uint32_t now_ms) {
 static uint8_t health_bits(const sensors_t *sn) {
   return (sn->laser_ok ? HEALTH_LASER : 0) | (sn->imu_ok ? HEALTH_IMU : 0) |
          (sn->temp_ok ? HEALTH_TEMP : 0) | (sn->pt_ok ? HEALTH_PT : 0) |
-         (sn->servo_power ? HEALTH_SERVO_PWR : 0);
+         (sn->servo_power ? HEALTH_SERVO_PWR : 0) |
+         // Not a health bit: which range sensor this build talks to, so the dashboard can
+         // label what it is plotting. Constant for the life of the firmware.
+         (range_is_lidar() ? HEALTH_LIDAR : 0);
 }
 
 // A hop in the air: the power protection lands it rather than shutting the valve

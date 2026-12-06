@@ -40,8 +40,8 @@ from protocol import (ABORTS, CAL_AUTO, CAL_CLEAR, CAL_NONE, CAL_PTRANGE, CAL_SP
                       CTRL_MODES, DEFAULT_PROFILE, FLAG_AUTOCAL, FLAG_DUAL_I2C, FLAG_POWER_CAUSE_MASK,
                       FLAG_POWER_CAUSE_SHIFT, FLAG_POWER_LATCH, FLAG_POWER_TRIP, FLAG_SERVO_OFF,
                       GAIN_LIMITS, GAINS_DEFAULTS, POWER_CAUSES, PT_RANGE_PSI,
-                      GAINS_RESULTS, GAINS_SET, HEALTH, HOP_MM, HOVER_MS, PHASE_IDLE, PHASES, REASONS,
-                      STATES, V_DOWN_MMS, V_UP_MMS, Gains, board_mac)
+                      GAINS_RESULTS, GAINS_SET, HEALTH, HEALTH_LIDAR, HOP_MM, HOVER_MS, PHASE_IDLE,
+                      PHASES, REASONS, STATES, V_DOWN_MMS, V_UP_MMS, Gains, board_mac)
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 RECORDINGS_DIR = SCRIPT_DIR / "recordings"
@@ -71,7 +71,7 @@ CHANNELS = [
     ("Setpoint v_z", "m/s", lambda t: t.vz_sp, 3),
     ("Velocity v_z", "m/s", lambda t: t.vz, 3),
     ("Accel bias", "m/s²", lambda t: t.accel_bias, 3),
-    ("Laser z", "m", lambda t: t.laser_z, 3),
+    ("Range z", "m", lambda t: t.laser_z, 3),  # VL53L0X or LIDAR-Lite, see HEALTH_LIDAR
     ("Accel x", "m/s²", lambda t: t.accel[0], 2),
     ("Accel y", "m/s²", lambda t: t.accel[1], 2),
     ("Accel z", "m/s²", lambda t: t.accel[2], 2),
@@ -598,13 +598,14 @@ class GroundStation(QMainWindow):
         self.span_psi = QSpinBox(minimum=20, maximum=PT_RANGE_PSI[1], value=100)
         self.cal_span.clicked.connect(
             lambda: self.calibrate(CAL_SPAN, self.span_psi.value(), f"pressure span at {self.span_psi.value()} psi"))
-        # Laser offset and IMU biases: the hopper averages its sensors for ~3 s on the pad and
-        # takes them as zero (it also does this at every boot)
-        self.cal_laser = button("Auto laser + IMU")
+        # Range-sensor offset and IMU biases: the hopper averages its sensors for ~3 s on the
+        # pad and takes them as zero (it also does this at every boot). Works the same for
+        # either range sensor.
+        self.cal_laser = button("Auto range + IMU")
         self.cal_laser.setToolTip("Hopper still on the pad, disarmed: ~3 s of averages become the "
-                                  "laser zero and the IMU biases. Also done at every hopper boot")
+                                  "range sensor's zero and the IMU biases. Also done at every hopper boot")
         self.cal_laser.clicked.connect(
-            lambda: self.calibrate(CAL_AUTO, 0, "auto laser + IMU (keep the hopper still on the pad)"))
+            lambda: self.calibrate(CAL_AUTO, 0, "auto range + IMU (keep the hopper still on the pad)"))
         self.cal_clear = button("Clear to defaults")
         self.cal_clear.clicked.connect(lambda: self.calibrate(CAL_CLEAR, 0, "clear to defaults"))
         for btn, extra in [(self.cal_range, (self.pt_range_psi, "psi")), (self.cal_zero, hint("line vented")), (self.cal_span, (self.span_psi, "psi")),
@@ -954,7 +955,7 @@ class GroundStation(QMainWindow):
             self.link.set_command(cal_op=CAL_NONE)
             self.update_controls()
             self.log(f"Calibration ack: zero {t.pt_zero_ma:.3f} mA, span {t.pt_span:.4f}, "
-                     f"laser {t.laser_offset_m:.3f} m")
+                     f"range {t.laser_offset_m:.3f} m")
 
     def on_changes(self, a, b):
         if a.state != b.state:
@@ -990,7 +991,7 @@ class GroundStation(QMainWindow):
                      else "Servo signal back on", bool(b.flags & FLAG_SERVO_OFF))
         if (a.flags ^ b.flags) & FLAG_AUTOCAL:
             self.log("Auto calibration: keep the hopper still on the pad" if b.flags & FLAG_AUTOCAL
-                     else f"Auto calibration done: laser offset {b.laser_offset_m:.3f} m, "
+                     else f"Auto calibration done: range offset {b.laser_offset_m:.3f} m, "
                           f"accel {b.accel[0]:.2f} {b.accel[1]:.2f} {b.accel[2]:.2f} m/s²")
             self.update_controls()
         if b.flags & FLAG_POWER_LATCH and not a.flags & FLAG_POWER_LATCH:
@@ -1051,8 +1052,12 @@ class GroundStation(QMainWindow):
             set_text(self.rec_label, f"<span style='color:{S.BAR_DIM}'>NOT LOGGING</span>")
 
         if t:
+            lidar = bool(t.health & HEALTH_LIDAR)
             for bit, name_, chip in self.chips:
-                self._chip(chip, name_, bool(t.health & bit))
+                # The range chip names the sensor the hopper was built for, the way the I2C
+                # chip below names the bus layout it ended up with
+                label = ("LIDAR" if lidar else "LASER") if name_ == "RANGE" else name_
+                self._chip(chip, label, bool(t.health & bit))
             dual = bool(t.flags & FLAG_DUAL_I2C)
             self._chip(self.i2c_chip, "I2C dual" if dual else "I2C shared", True if dual else None)
 

@@ -12,10 +12,13 @@ hopper/
 └── src/
     ├── protocol.h      Packet definitions + board MAC addresses
     ├── drivers/        Hardware access only, no control logic
-    │   ├── pins.h      Every pin, I2C address and analog constant (board rev F)
+    │   ├── pins.h      Every pin, I2C address and analog constant (board rev F / rev K),
+    │   │                plus the two build flags: RANGE_IS_LIDAR, PRESSURE_PT_FITTED
     │   ├── i2c_bus.*   Laser on Wire, IMU on Wire1; falls back to one shared controller
     │   ├── imu.*       LSM6DS3 accel (m/s^2) + gyro (rad/s), 416 Hz, +-8 g, 1000 dps
     │   ├── laser.*     VL53L0X range (mm), non-blocking
+    │   ├── lidar.*     LIDAR-Lite v4 range (mm), non-blocking
+    │   ├── range.*     Picks one of the two at compile time (RANGE_IS_LIDAR in pins.h)
     │   ├── temp_probe.* DS18B20 (deg C), non-blocking state machine
     │   ├── pressure.*  PT1 4-20 mA loop current
     │   ├── servo.*     Valve servo PWM (held shut from power-up, end points from flash), signal on/off, servo rail voltage
@@ -40,6 +43,59 @@ test/                   Host tests, not part of the Arduino build (see flight_te
 
 Hardware handling (pins, sensor setup, I2C fallback, valve limits, failsafe rules, calibration) follows the avionics vehicle firmware TG-AV-003 rev F (v1.1, drivers updated to v1.3a: valve end points, pressure range, power protection). Their own packet format (`'T','G'`, PROTO 3) is not used: the hopper talks to our ground ESP and dashboard with the packets in `protocol.h`, and telemetry carries every reading theirs sends.
 
+## Range sensor: VL53L0X or LIDAR-Lite v4
+
+One firmware serves both sensors. The whole range-sensor surface is two functions
+(`range_init`, `range_read`), so `src/drivers/range.cpp` dispatches to `laser.cpp` or
+`lidar.cpp` and nothing above it changes: `sensors_t` keeps the same field names and units
+(raw mm), so the control loop, the Kalman filter, calibration and autocal are identical for
+either sensor.
+
+Pick the sensor with one line in `src/drivers/pins.h`:
+
+```cpp
+static const bool RANGE_IS_LIDAR = false;  // false = VL53L0X (rev F), true = LIDAR-Lite v4 (rev K)
+```
+
+Both branches are always compiled (a plain `if`, not `#ifdef`), so neither can rot; the
+optimiser drops the unused one. **The default is `false`, the existing laser setup**, so a
+checkout behaves exactly as before until the flag is deliberately flipped.
+
+| | VL53L0X (rev F) | LIDAR-Lite v4 LED (rev K, J7) |
+|---|---|---|
+| I2C address | `0x29` | `0x62` |
+| Supply | 3V3 | **5 V** (from the 5 V UBEC, so it does not answer on a USB-only bench) |
+| Range | ~2 cm – 1.2 m | **5 cm** – 10 m, 1 cm resolution |
+| Update rate | ~30 Hz | >200 Hz as configured here |
+| Library | Pololu VL53L0X | none — registers driven directly through `i2c_bus.*` |
+
+Both sit on the same A4/A5 pins (`PIN_LASER_SDA` / `PIN_LASER_SCL`), and the addresses do
+not collide, so there are no wiring or `i2c_bus` changes.
+
+**The 5 cm minimum range matters on landing.** `TOUCH_Z_M` in `control/flight.cpp` is 3 cm,
+below the LIDAR's floor, so the sensor goes blind just before touchdown. That is survivable
+because `touched_down()` tests the *filter's* `z`, not the raw reading, so the Kalman filter
+dead-reckons the last 2 cm on the IMU — but watch the first LIDAR landing for it.
+
+`lidar_init()` writes `POWER_MODE` (`0xE2`) `= 0xFF` and then `HIGH_ACCURACY_MODE` (`0xEB`)
+`= 0x00`, in that order. The factory default `0xEB = 0x14` averages 20 measurements, which
+is the ~630 ms reading time quoted in `avionics-code/TG_AV004_doctor.ino`; with averaging
+off the sensor is faster than the VL53L0X. **If a LIDAR build plots altitude slowly, those
+two register writes did not take effect** — that is the one thing to check at bring-up.
+
+Telemetry says which sensor a build is talking to in `HEALTH_LIDAR` (`0x20`, in the health
+byte because `flags` had no spare bits). It is not a health bit — it is constant for the life
+of the firmware — and `HEALTH_LASER` still carries whether the fitted sensor is answering.
+The dashboard uses it to label the `RANGE` chip `LASER` or `LIDAR`. The packet is still 118
+bytes, so the ground bridge and `ground_station/protocol.py` work against either build.
+
+### Pressure transmitter fitted?
+
+`pins.h` also carries `static const bool PRESSURE_PT_FITTED = false;`. With no transmitter
+wired, A0 floats and the power protection reads it as a starved 4-20 mA loop and trips —
+which looks exactly like "no servo power". Set it `true` once PT1 is wired (right screw
+terminals 8/9) so `power_guard.cpp` watches the loop again.
+
 ## Safety
 
 - The valve servo is held SHUT from power-up (rev F has no arming plug: the servo is powered whenever the battery is in). It moves only while ARMED.
@@ -58,10 +114,10 @@ only framed protocol packets.
 
 While ARMED, `src/control/flight.cpp` runs the hop: it decides where the hopper should be (the setpoint `z_sp` and its rate `vz_sp`), and the controller the ground picked (`ctrl_mode`: PD or cascade, latched while disarmed) decides the valve opening to get there.
 
-- **IDLE**: valve follows the ground's manual slider. A `go` rising edge starts a hop if a closed-loop controller is picked, IMU / laser / pressure / servo power are healthy, and the hopper is on the ground and still. Otherwise go is refused and `abort_reason` says why. `go` already on at arm doesn't count.
+- **IDLE**: valve follows the ground's manual slider. A `go` rising edge starts a hop if a closed-loop controller is picked, IMU / range / pressure / servo power are healthy, and the hopper is on the ground and still. Otherwise go is refused and `abort_reason` says why. `go` already on at arm doesn't count.
 - **ASCENT** → **HOVER** → **DESCENT** → **LANDED**: the setpoint ramps up at `v_up` from where the hopper is, holds the hop height for `hover_ms`, ramps down at `v_down`, slows to 0.1 m/s by 10 cm up and carries on at that to 10 cm below the ground (so the controller keeps pushing down), and the valve shuts once the hopper is resting on the ground. Ramps speed up at most 0.5 m/s² and slow down at most 1.0 m/s² (no velocity steps), so a short hop may peak below the set rate. LANDED holds the valve shut until the ground disarms.
 - **ABORT** (go dropped, flight timeout, too high): controlled descent at 0.4 m/s from whatever the setpoint was doing (a climb is braked first), with the same 0.1 m/s flare; valve shut if it hasn't landed in 5 s.
-- Sensor loss (IMU, or no laser range for 200 ms) or servo power loss: valve shut at once, straight to LANDED. Without them a controlled descent isn't possible.
+- Sensor loss (IMU, or no range reading for 200 ms) or servo power loss: valve shut at once, straight to LANDED. Without them a controlled descent isn't possible.
 - The hop profile (height, climb rate, descent rate, hover time) is sent in every command, clamped by the hopper (0.1–0.8 m, 0.05–0.5 m/s, 0.05–0.3 m/s, 0–10 s) and latched at go. The abort behaviour and those limits are constants in `flight.cpp`.
 - Test without hardware: `test/flight_test.cpp` flies the phases and the real controllers on a 1-D vehicle model.
 
@@ -80,16 +136,22 @@ telemetry_push(&data);  // non-blocking, never takes a lock
 
 ### Setup
 
-1. Arduino IDE: install **Arduino ESP32 Boards** (Boards Manager), select **Arduino Nano ESP32**. Install the **VL53L0X** library by Pololu (Library Manager).
+1. Arduino IDE: install **Arduino ESP32 Boards** (Boards Manager), select **Arduino Nano ESP32**. Install the **VL53L0X** library by Pololu (Library Manager) — needed even for a LIDAR build, since `laser.cpp` is always compiled. The LIDAR-Lite v4 needs no library.
 2. On Apple Silicon Macs, install Rosetta. Several of the IDE's tools for this board (ctags, esptool, dfu-util) are Intel-only, so compiling and uploading fail with "bad CPU type" without it:
    ```
    softwareupdate --install-rosetta
    ```
-3. Fill in `HOPPER_MAC` and `GROUND_MAC` in both copies of `src/protocol.h`. To read a board's MAC:
+3. Fill in `HOPPER_MAC` and `GROUND_MAC` in **both** copies of `src/protocol.h` (they must stay identical). A Nano ESP32 reports its MAC as its **USB serial number**, so a board that is merely plugged in already tells you its MAC — no sketch and no upload needed. From `sprint 2/ground_station/`:
    ```
-   python -m esptool --chip esp32s3 read-mac
+   python board_macs.py                  # list connected boards and what the firmware says
+   python board_macs.py --set-hopper     # the one connected board becomes HOPPER_MAC
+   python board_macs.py --set-ground     # ... becomes GROUND_MAC
    ```
-4. Open `hopper/hopper.ino` and upload.
+   It writes both copies and backs each up to `protocol.h.bak`. Or read it off the chip with `python -m esptool --chip esp32s3 read-mac`, or see it in Windows Device Manager as the last field of the composite device's instance ID (`USB\VID_2341&PID_0070\206EF1300D9C`).
+
+   **Swapping in a new board means reflashing both of them** — each only talks to the MAC compiled into it, so a new hopper board needs the ground board reflashed too, or the two will not hear each other. The dashboard also uses these MACs to pick the right COM port and label it "Ground ·" / "Hopper ·".
+4. Set `RANGE_IS_LIDAR` and `PRESSURE_PT_FITTED` in `hopper/src/drivers/pins.h` for the board you are flashing (see [Range sensor](#range-sensor-vl53l0x-or-lidar-lite-v4) above).
+5. Open `hopper/hopper.ino` and upload.
 
 ## Ground station
 

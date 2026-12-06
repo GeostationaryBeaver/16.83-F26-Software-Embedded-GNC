@@ -37,7 +37,12 @@ DEFAULT_PROFILE = dict(z_sp_mm=500, v_up_mms=250, v_down_mms=200, hover_ms=3000)
 # CAL_AUTO: laser offset + IMU biases averaged on the pad (also at every hopper boot)
 CAL_NONE, CAL_ZERO, CAL_SPAN, CAL_LASER, CAL_CLEAR, CAL_PTRANGE, CAL_AUTO = range(7)
 PT_RANGE_PSI = (100, 20000)  # CAL_PTRANGE limits (PT_FULL_MIN_PSI, PT_FULL_MAX_PSI in calibration.cpp)
-HEALTH = [(0x01, "LASER"), (0x02, "IMU"), (0x04, "TEMP"), (0x08, "PRESSURE"), (0x10, "SERVO PWR")]
+HEALTH = [(0x01, "RANGE"), (0x02, "IMU"), (0x04, "TEMP"), (0x08, "PRESSURE"), (0x10, "SERVO PWR")]
+# Not a health bit: which range sensor the hopper was built for (RANGE_IS_LIDAR in
+# hopper/src/drivers/pins.h). Set = LIDAR-Lite v4, clear = VL53L0X. The dashboard uses it to
+# name the RANGE chip and the altitude channel, so it is deliberately not in HEALTH above -
+# a chip that went red on every laser build would read as a fault.
+HEALTH_LIDAR = 0x20
 FLAG_DUAL_I2C = 0x01
 # Power protection (hopper/src/control/power_guard.h)
 FLAG_POWER_TRIP = 0x02   # tripped: arming and go refused

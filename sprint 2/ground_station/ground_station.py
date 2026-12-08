@@ -28,10 +28,10 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QDoubleSpinBox, QListWidget, QListWidgetItem, QMainWindow,
-                               QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QDoubleSpinBox, QListWidget, QListWidgetItem,
+                               QMainWindow, QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 import link as linkmod
 import style as S
@@ -40,8 +40,8 @@ from protocol import (ABORTS, CAL_AUTO, CAL_CLEAR, CAL_NONE, CAL_PTRANGE, CAL_SP
                       CTRL_MODES, DEFAULT_PROFILE, FLAG_AUTOCAL, FLAG_DUAL_I2C, FLAG_POWER_CAUSE_MASK,
                       FLAG_POWER_CAUSE_SHIFT, FLAG_POWER_LATCH, FLAG_POWER_TRIP, FLAG_SERVO_OFF,
                       GAIN_LIMITS, GAINS_DEFAULTS, POWER_CAUSES, PT_RANGE_PSI,
-                      GAINS_RESULTS, GAINS_SET, HEALTH, HEALTH_LIDAR, HOP_MM, HOVER_MS, PHASE_IDLE,
-                      PHASES, REASONS, STATES, V_DOWN_MMS, V_UP_MMS, Gains, board_mac)
+                      GAINS_RESULTS, GAINS_SET, HEALTH, HEALTH_KICK, HEALTH_LIDAR, HOP_MM, HOVER_MS,
+                      PHASE_IDLE, PHASES, REASONS, STATES, V_DOWN_MMS, V_UP_MMS, Gains, board_mac)
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 RECORDINGS_DIR = SCRIPT_DIR / "recordings"
@@ -61,6 +61,9 @@ GAIN_GROUPS = [
                                   ("pos_kd", "Kd", 3, 0.1), ("vz_max", "v max", 2, 0.05)]),
     ("Cascade · v_z → valve", [("vel_kp", "Kp", 3, 1.0), ("vel_ki", "Ki", 3, 1.0),
                                ("vel_kd", "Kd", 3, 0.5), ("vel_i_max", "I max", 1, 1.0)]),
+    # Not a controller gain: the breakaway burst (hopper/src/control/kick.h). Its checkbox is
+    # built separately below - unticked sends 0, which is how the hopper is told it is off.
+    ("Breakaway burst", [("kick_s", "Burst", 2, 0.05)]),
 ]
 
 RAD2DEG = 180 / math.pi
@@ -95,7 +98,7 @@ CSV_HEAD = ["host_ms", "seq", "time_ms", "state", "reason", "valve_pct", "health
             "temp_c", "pt_ma", "psi", "servo_v", "failsafes", "cmd_seq", "rtt_ms", "max_gap_ms", "rssi",
             "tx_power", "laser_offset_m", "pt_zero_ma", "pt_span", "cal_ack", "i2c_errors",
             "ctrl_mode", "phase", "abort_reason", "z_sp_m", "vz_sp_ms", "hop_m", "v_up_ms",
-            "v_down_ms", "hover_s"]
+            "v_down_ms", "hover_s", "burst"]
 
 
 def fmt(x, d):
@@ -171,7 +174,8 @@ def csv_row(t):
             t.failsafes, t.cmd_seq, t.rtt_ms, t.max_gap_ms, t.rssi, t.tx_power, t.laser_offset_m,
             t.pt_zero_ma, t.pt_span, t.cal_ack, t.i2c_errors,
             t.ctrl_mode, t.phase, t.abort_reason, t.z_sp, t.vz_sp, t.hop_mm / 1000, t.v_up_mms / 1000,
-            t.v_down_mms / 1000, t.hover_ms / 1000]
+            t.v_down_mms / 1000, t.hover_ms / 1000,
+            1 if t.health & HEALTH_KICK else 0]
     return ["" if isinstance(v, float) and math.isnan(v) else v for v in vals]
 
 
@@ -526,10 +530,15 @@ class GroundStation(QMainWindow):
         self.i2c_chip = QLabel(textFormat=Qt.RichText)
         self.i2c_chip.setFont(S.font(10, QFont.Medium, spacing=0.06))
         chips.addWidget(self.i2c_chip, len(HEALTH) // 3, len(HEALTH) % 3)
+        # Momentary: lights for the few tens of ms the breakaway burst holds the valve open
+        self.kick_chip = QLabel(textFormat=Qt.RichText)
+        self.kick_chip.setFont(S.font(10, QFont.Medium, spacing=0.06))
+        chips.addWidget(self.kick_chip, (len(HEALTH) + 1) // 3, (len(HEALTH) + 1) % 3)
         body.addLayout(chips)
         for _, name, chip in self.chips:
             self._chip(chip, name, None)
         self._chip(self.i2c_chip, "I2C", None)
+        self._chip(self.kick_chip, "BURST", None)
         lay.addWidget(sec)
 
         sec, body = self._section("Event log")
@@ -564,6 +573,16 @@ class GroundStation(QMainWindow):
             grid.setColumnStretch(1, 1)
             grid.setColumnStretch(3, 1)
             body.addLayout(grid)
+            if any(key == "kick_s" for key, *_ in gains):
+                # The burst is off unless ticked. The hopper has no separate enable: it reads
+                # kick_s == 0 as off, so unticking sends 0 while the box keeps the tuned
+                # number, and re-ticking sends it again without retyping.
+                self.kick_on = QCheckBox("Use the burst to break the rails free")
+                self.kick_on.setFont(S.label_font())
+                self.kick_on.toggled.connect(self.update_gains_controls)
+                body.addWidget(self.kick_on)
+                body.addWidget(hint("Full valve for up to this long at the start of a climb, "
+                                    "and only until the hopper is moving. Unticked = off."))
         body.addSpacing(2)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -813,20 +832,34 @@ class GroundStation(QMainWindow):
 
     # ---- gains ----
     def form_gains(self) -> Gains:
-        return Gains(**{k: b.value() for k, b in self.gain_boxes.items()})
+        g = Gains(**{k: b.value() for k, b in self.gain_boxes.items()})
+        if not self.kick_on.isChecked():
+            g.kick_s = 0.0  # unticked: the hopper reads 0 as "no burst"
+        return g
+
+    def kick_s_shown(self) -> float:
+        """kick_s as the form would send it, for the edited-vs-in-use comparison."""
+        return self.gain_boxes["kick_s"].value() if self.kick_on.isChecked() else 0.0
 
     def edited_keys(self) -> list:
         """Gains in the form that differ from the hopper's (at the form's precision)."""
         if not self.hopper_gains:
             return []
         return [k for k, b in self.gain_boxes.items()
-                if round(getattr(self.hopper_gains, k), b.decimals()) != round(b.value(), b.decimals())]
+                if round(getattr(self.hopper_gains, k), b.decimals()) !=
+                round(self.kick_s_shown() if k == "kick_s" else b.value(), b.decimals())]
 
     def show_gains(self, g: Gains):
         for k, b in self.gain_boxes.items():
             b.blockSignals(True)
-            b.setValue(getattr(g, k))
+            # Keep the typed duration when the hopper reports the burst off, so unticking and
+            # re-ticking does not lose it. 0 from the hopper means off, not "0 seconds".
+            if not (k == "kick_s" and g.kick_s == 0.0):
+                b.setValue(getattr(g, k))
             b.blockSignals(False)
+        self.kick_on.blockSignals(True)
+        self.kick_on.setChecked(g.kick_s > 0.0)
+        self.kick_on.blockSignals(False)
         self.update_gains_controls()
 
     def revert_gains(self):
@@ -867,8 +900,11 @@ class GroundStation(QMainWindow):
         pending = bool(self.link) and self.link.gains_pending
         edited = set(self.edited_keys())
         for k, b in self.gain_boxes.items():
-            b.setEnabled(have and not pending)
+            # The burst's duration is only meaningful while it is switched on
+            on = self.kick_on.isChecked() if k == "kick_s" else True
+            b.setEnabled(have and not pending and on)
             S.set_variant(b, "edited" if k in edited else None)
+        self.kick_on.setEnabled(have and not pending)
         self.gains_apply.setEnabled(have and not pending and bool(edited))
         self.gains_revert.setEnabled(have and not pending and bool(edited))
         self.gains_defaults.setEnabled(have and not pending)
@@ -1060,6 +1096,10 @@ class GroundStation(QMainWindow):
                 self._chip(chip, label, bool(t.health & bit))
             dual = bool(t.flags & FLAG_DUAL_I2C)
             self._chip(self.i2c_chip, "I2C dual" if dual else "I2C shared", True if dual else None)
+            # Green only while the burst is actually open; faint the rest of the time, since
+            # not bursting is the normal state and not a fault
+            kicking = bool(t.health & HEALTH_KICK)
+            self._chip(self.kick_chip, "BURST", True if kicking else None)
 
         t_end = t.time_ms if t else 0
         for p in self.plots:

@@ -43,6 +43,11 @@ HEALTH = [(0x01, "RANGE"), (0x02, "IMU"), (0x04, "TEMP"), (0x08, "PRESSURE"), (0
 # name the RANGE chip and the altitude channel, so it is deliberately not in HEALTH above -
 # a chip that went red on every laser build would read as a fault.
 HEALTH_LIDAR = 0x20
+# Also not a health bit: the breakaway burst is holding the valve wide open right now
+# (HEALTH_KICK in protocol.h). Unlike HEALTH_LIDAR this one is momentary - it shows for the
+# few tens of ms of a burst - so it is useful live and in the log, but it is still not a
+# fault and so is deliberately out of HEALTH.
+HEALTH_KICK = 0x40
 FLAG_DUAL_I2C = 0x01
 # Power protection (hopper/src/control/power_guard.h)
 FLAG_POWER_TRIP = 0x02   # tripped: arming and go refused
@@ -61,9 +66,9 @@ LINK_TIMEOUT_S = 0.150  # no command for this long = hopper FAILSAFE
 TELEMETRY_FMT = struct.Struct("<BII" "4f" "3f" "3f" "4f" "4BH" "IIHbB" "3fB" "BH" "BffBBHHHH")
 # cmd_t
 CMD_FMT = struct.Struct("<BBBBBBhBII" "BhBHHH")
-# gains_packet_t: type, seq, op, result, then ctrl_gains_t (11 floats)
-GAINS_FMT = struct.Struct("<BBBB" "11f")
-assert TELEMETRY_FMT.size == 118 and CMD_FMT.size == 27 and GAINS_FMT.size == 48
+# gains_packet_t: type, seq, op, result, then ctrl_gains_t (12 floats)
+GAINS_FMT = struct.Struct("<BBBB" "12f")
+assert TELEMETRY_FMT.size == 118 and CMD_FMT.size == 27 and GAINS_FMT.size == 52
 
 GAINS_SET, GAINS_DEFAULTS = 1, 2  # gains_op_t
 GAINS_RESULTS = ["applied", "refused: hopper is ARMED, disarm first", "refused: a gain is out of range"]
@@ -169,6 +174,11 @@ class Gains:
     vel_ki: float = 10.0
     vel_kd: float = 2.0
     vel_i_max: float = 20.0
+    # Breakaway burst (hopper/src/control/kick.h), not a controller gain: seconds the valve
+    # may be held wide open at the start of a climb to break the vehicle out of its rails.
+    # 0 = off, which is what the dashboard sends while its checkbox is unticked. Must stay
+    # LAST, in the same position as ctrl_gains_t's kick_s: the packing is positional.
+    kick_s: float = 0.0
 
     def values(self) -> tuple:
         return tuple(getattr(self, k) for k in GAIN_KEYS)
@@ -177,7 +187,11 @@ class Gains:
 GAIN_KEYS = list(Gains.__dataclass_fields__)
 # What the hopper accepts (controller_set_gains in controllers.cpp): (lo, hi) per gain
 GAIN_LIMITS = {k: (0.0, 1000.0) for k in GAIN_KEYS} | {
-    "hover_pct": (0.0, 100.0), "vz_max": (0.01, 2.0), "vel_i_max": (0.0, 100.0)}
+    "hover_pct": (0.0, 100.0), "vz_max": (0.01, 2.0), "vel_i_max": (0.0, 100.0),
+    # KICK_MAX_S in kick.h. Needs an entry of its own: without one it would inherit the
+    # (0, 1000) default and the box would offer a 17-minute full-open burst, which the
+    # hopper would then refuse (and the refusal does not say which gain was bad).
+    "kick_s": (0.0, 0.5)}
 
 
 @dataclass

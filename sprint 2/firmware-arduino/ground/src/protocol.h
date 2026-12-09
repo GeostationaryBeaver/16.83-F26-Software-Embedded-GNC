@@ -86,6 +86,12 @@ typedef struct __attribute__((packed)) {
     float pos_kp, pos_ki, pos_kd, vz_max;
     // CTRL_CASCADE inner loop: valve % per m/s, per m, per m/s^2. vel_i_max: integrator limit (valve %)
     float vel_kp, vel_ki, vel_kd, vel_i_max;
+    // Breakaway burst (control/kick.h), NOT a controller gain: how long the valve may be
+    // held wide open at the start of a climb to break the vehicle out of its rails.
+    // Seconds, 0 = off (what the dashboard's unticked checkbox sends). It is a LIMIT, not a
+    // burn time: the burst also ends as soon as the hopper is moving, and only ever runs in
+    // PHASE_ASCENT. Capped at KICK_MAX_S, far below GAIN_MAX, because it pins the valve open.
+    float kick_s;
 } ctrl_gains_t;
 
 typedef enum {
@@ -133,6 +139,11 @@ typedef enum {
 // size and an older dashboard still decodes everything else. HEALTH_LASER still carries
 // whether that sensor is actually working.
 #define HEALTH_LIDAR      0x20
+// Not a health bit either: the breakaway burst is holding the valve wide open right now
+// (control/kick.h). Rides here because flags has no spare bits and this one does, so the
+// packet keeps its size. Shows on the dashboard and in the log, so a hop can be checked
+// afterwards for whether the burst fired and for how long.
+#define HEALTH_KICK       0x40
 
 // telemetry_data_t.flags bits
 #define FLAG_DUAL_I2C     0x01  // laser and IMU each on their own I2C controller

@@ -91,7 +91,7 @@ CHANNELS = [
     ("Round trip", "ms", lambda t: t.rtt_ms, 1),
     ("I2C errors", "", lambda t: t.i2c_errors, 0),
 ]
-DEFAULT_PLOTS = ["Altitude z", "Setpoint z", "Pressure", "Accel z"]
+DEFAULT_PLOTS = ["Altitude z", "Setpoint z", "Pressure", "Accel x"]
 
 CSV_HEAD = ["host_ms", "seq", "time_ms", "state", "reason", "valve_pct", "health", "flags",
             "z_m", "vz_ms", "accel_bias", "laser_z_m", "ax", "ay", "az", "gx_rads", "gy_rads", "gz_rads",

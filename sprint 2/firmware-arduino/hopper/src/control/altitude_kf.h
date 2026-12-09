@@ -2,8 +2,10 @@
 // accelerometer bias from the IMU (predict) and the laser rangefinder (update).
 //
 // Assumptions:
-// - The IMU z axis is vertical (no attitude estimate yet), so accel_z is used
-//   directly. Any tilt shows up as a fake bias (see altitude_kf.cpp).
+// - The caller picks which IMU axis is vertical (IMU_UP_AXIS / IMU_UP_SIGN in
+//   control.cpp) and passes that component in as accel_z; there is no attitude
+//   estimate yet, so it is used directly. Any tilt shows up as a fake bias
+//   (see altitude_kf.cpp).
 // - The laser points straight down and measures z directly. Any mounting
 //   offset is the caller's job.
 // - Call predict every control loop tick. Call update only when the laser has
@@ -14,7 +16,7 @@
 typedef struct {
   float z;        // altitude (m)
   float vz;       // vertical velocity (m/s)
-  float b;        // accelerometer z bias (m/s^2)
+  float b;        // accelerometer bias on the up axis (m/s^2)
   float P[3][3];  // state covariance, order [z, vz, b]
 } altitude_kf_t;
 

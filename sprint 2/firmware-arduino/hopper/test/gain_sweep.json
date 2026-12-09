@@ -1,0 +1,272 @@
+{
+  "plant": {
+    "gravity": 9.80665,
+    "thrust_n": 20.0,
+    "valve": "linear, no deadband",
+    "target_m": 0.5,
+    "trim": "per mass, m*g/thrust*100"
+  },
+  "masses_kg": [
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    1.0,
+    1.1,
+    1.2
+  ],
+  "accept": {
+    "max_dyn_overshoot_m": 0.005,
+    "max_reversals": 2,
+    "max_tail_ripple_m": 0.002
+  },
+  "recommended": {
+    "kp": 21.75,
+    "kd": 87.75,
+    "worst_settle_s": 10.892,
+    "binding_mass_kg": 0.9,
+    "worst_pole_settle_s": 16.0922174972382,
+    "max_dyn_overshoot_m": 3e-05,
+    "max_reversals": 0,
+    "max_sat_hi_s": 0.0,
+    "quant_limit_m": 0.022988505747126436
+  },
+  "all_survivors": [
+    {
+      "kp": 21.75,
+      "kd": 87.75,
+      "worst_settle_s": 10.892,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 16.0922174972382,
+      "max_dyn_overshoot_m": 3e-05,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.022988505747126436
+    },
+    {
+      "kp": 18.75,
+      "kd": 74.75,
+      "worst_settle_s": 11.048,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 15.892974178163872,
+      "max_dyn_overshoot_m": 3e-05,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.02666666666666667
+    },
+    {
+      "kp": 15,
+      "kd": 65,
+      "worst_settle_s": 12.712,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 17.271574826806766,
+      "max_dyn_overshoot_m": 0.000667,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.03333333333333333
+    },
+    {
+      "kp": 16.5,
+      "kd": 74.75,
+      "worst_settle_s": 12.96,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 18.067541455944415,
+      "max_dyn_overshoot_m": 3.9e-05,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.030303030303030304
+    },
+    {
+      "kp": 18.75,
+      "kd": 87.75,
+      "worst_settle_s": 12.988,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 18.67430441131635,
+      "max_dyn_overshoot_m": 7.4e-05,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.02666666666666667
+    },
+    {
+      "kp": 15.0,
+      "kd": 74.75,
+      "worst_settle_s": 14.636,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 19.879677197165126,
+      "max_dyn_overshoot_m": 7.3e-05,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.03333333333333333
+    },
+    {
+      "kp": 13.5,
+      "kd": 65.0,
+      "worst_settle_s": 14.648,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 19.19752289924027,
+      "max_dyn_overshoot_m": 6.5e-05,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.037037037037037035
+    },
+    {
+      "kp": 16.5,
+      "kd": 87.75,
+      "worst_settle_s": 15.196,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 21.227045126960313,
+      "max_dyn_overshoot_m": 0.000131,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.030303030303030304
+    },
+    {
+      "kp": 13.5,
+      "kd": 74.75,
+      "worst_settle_s": 16.844,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 22.094506525338755,
+      "max_dyn_overshoot_m": 0.000153,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.037037037037037035
+    },
+    {
+      "kp": 11.25,
+      "kd": 58.5,
+      "worst_settle_s": 17.048,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 20.731397668165535,
+      "max_dyn_overshoot_m": 9e-05,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.044444444444444446
+    },
+    {
+      "kp": 15.0,
+      "kd": 87.75,
+      "worst_settle_s": 17.152,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 23.354326807385284,
+      "max_dyn_overshoot_m": 0.000177,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.03333333333333333
+    },
+    {
+      "kp": 11.25,
+      "kd": 65.0,
+      "worst_settle_s": 19.048,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 23.049407911285215,
+      "max_dyn_overshoot_m": 0.000173,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.044444444444444446
+    },
+    {
+      "kp": 13.5,
+      "kd": 87.75,
+      "worst_settle_s": 19.728,
+      "binding_mass_kg": 0.9,
+      "worst_pole_settle_s": 25.95433575351604,
+      "max_dyn_overshoot_m": 0.000326,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.037037037037037035
+    },
+    {
+      "kp": 11.25,
+      "kd": 74.75,
+      "worst_settle_s": 22.424,
+      "binding_mass_kg": 1.0,
+      "worst_pole_settle_s": 26.52415789556205,
+      "max_dyn_overshoot_m": 0.000382,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.044444444444444446
+    },
+    {
+      "kp": 10,
+      "kd": 65,
+      "worst_settle_s": 25.584,
+      "binding_mass_kg": 1.0,
+      "worst_pole_settle_s": 25.938315191708114,
+      "max_dyn_overshoot_m": 0.000318,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.05
+    },
+    {
+      "kp": 11.25,
+      "kd": 87.75,
+      "worst_settle_s": 29.356,
+      "binding_mass_kg": 1.0,
+      "worst_pole_settle_s": 31.15434915956932,
+      "max_dyn_overshoot_m": 0.000816,
+      "max_reversals": 0,
+      "max_sat_hi_s": 0.0,
+      "quant_limit_m": 0.044444444444444446
+    }
+  ],
+  "speed_vs_overshoot": [
+    {
+      "budget_m": 0.001,
+      "kp": 21.75,
+      "kd": 87.75,
+      "worst_settle_s": 10.892,
+      "worst_overshoot_m": 3e-05,
+      "max_valve": 65.34,
+      "max_sat_hi_s": 0.0
+    },
+    {
+      "budget_m": 0.002,
+      "kp": 21.75,
+      "kd": 87.75,
+      "worst_settle_s": 10.892,
+      "worst_overshoot_m": 3e-05,
+      "max_valve": 65.34,
+      "max_sat_hi_s": 0.0
+    },
+    {
+      "budget_m": 0.005,
+      "kp": 21.75,
+      "kd": 87.75,
+      "worst_settle_s": 10.892,
+      "worst_overshoot_m": 3e-05,
+      "max_valve": 65.34,
+      "max_sat_hi_s": 0.0
+    },
+    {
+      "budget_m": 0.01,
+      "kp": 120.0,
+      "kd": 40.0,
+      "worst_settle_s": 1.08,
+      "worst_overshoot_m": 0.009883,
+      "max_valve": 95.9,
+      "max_sat_hi_s": 0.148
+    },
+    {
+      "budget_m": 0.02,
+      "kp": 120.0,
+      "kd": 40.0,
+      "worst_settle_s": 1.08,
+      "worst_overshoot_m": 0.009883,
+      "max_valve": 95.9,
+      "max_sat_hi_s": 0.148
+    },
+    {
+      "budget_m": 0.05,
+      "kp": 120.0,
+      "kd": 40.0,
+      "worst_settle_s": 1.08,
+      "worst_overshoot_m": 0.009883,
+      "max_valve": 95.9,
+      "max_sat_hi_s": 0.148
+    }
+  ]
+}

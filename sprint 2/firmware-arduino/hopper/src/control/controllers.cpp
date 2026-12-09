@@ -1,5 +1,6 @@
 #include <math.h>
 #include "controllers.h"
+#include "kick.h"  // KICK_MAX_S
 
 // Manual: the ground's valve slider, unchanged
 static void manual_reset() {}
@@ -37,6 +38,10 @@ const ctrl_gains_t CTRL_DEFAULT_GAINS = {
   .vel_ki = 10.0f,
   .vel_kd = 2.0f,
   .vel_i_max = 20.0f,
+  // Breakaway burst (control/kick.h). OFF by default: the feature does nothing until the
+  // dashboard deliberately enables it, so a hopper flashed with this firmware flies exactly
+  // as it did before.
+  .kick_s = 0.0f,
 };
 
 // Limits the ground can set. Generous: they catch typos and garbage, not bad tuning.
@@ -55,7 +60,11 @@ bool controller_set_gains(const ctrl_gains_t *g) {
             in_range(g->pos_kp, 0.0f, GAIN_MAX) && in_range(g->pos_ki, 0.0f, GAIN_MAX) &&
             in_range(g->pos_kd, 0.0f, GAIN_MAX) && in_range(g->vz_max, 0.01f, VZ_MAX_LIMIT) &&
             in_range(g->vel_kp, 0.0f, GAIN_MAX) && in_range(g->vel_ki, 0.0f, GAIN_MAX) &&
-            in_range(g->vel_kd, 0.0f, GAIN_MAX) && in_range(g->vel_i_max, 0.0f, 100.0f);
+            in_range(g->vel_kd, 0.0f, GAIN_MAX) && in_range(g->vel_i_max, 0.0f, 100.0f) &&
+            // Its own tight bound, NOT GAIN_MAX: GAIN_MAX is 1000, and this gain is a time
+            // in seconds that holds the valve wide open, so GAIN_MAX would authorise a
+            // 17-minute full-open command. Lower bound is 0 so "off" stays expressible.
+            in_range(g->kick_s, 0.0f, KICK_MAX_S);
   if (ok) s_gains = *g;
   return ok;
 }

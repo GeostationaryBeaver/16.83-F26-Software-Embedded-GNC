@@ -38,7 +38,7 @@ GROUPS = [
     ("Vertical velocity", "m/s", 3, [("vz_ms", "v_z", 1, 0), ("vz_sp_ms", "setpoint", 1, "sp")], None, True),
     ("Valve", "%", 0, [("valve_pct", "valve", 1, 0)], None, True),
     ("Pressure", "psi", 1, [("psi", "pressure", 1, 0)], None, True),
-    ("Acceleration", "m/s²", 2, [("ax", "x", 1, 1), ("ay", "y", 1, 2), ("az", "z", 1, 0)], None, True),
+    ("Acceleration", "m/s²", 2, [("ax", "x", 1, 0), ("ay", "y", 1, 2), ("az", "z", 1, 1)], None, True),
     ("Angular rate", "°/s", 1, [("gx_rads", "x", RAD2DEG, 1), ("gy_rads", "y", RAD2DEG, 2),
                                 ("gz_rads", "z", RAD2DEG, 0)], None, False),
     ("Hop phase", "", 0, [("phase", "phase", 1, 0)], PHASES, True),

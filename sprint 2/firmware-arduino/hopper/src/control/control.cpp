@@ -9,6 +9,7 @@
 #include "controllers.h"
 #include "flight.h"
 #include "gains_store.h"
+#include "kick.h"
 #include "power_guard.h"
 #include "safety.h"
 #include "sensors.h"
@@ -33,7 +34,10 @@
 // Set these for how the board is mounted: which IMU axis points up (0 = x,
 // 1 = y, 2 = z) and its sign (+1 if the axis reads about +9.81 at rest, -1 if
 // about -9.81).
-#define IMU_UP_AXIS 2
+// The IMU was remounted: gravity now lies along the board's -X, so X is the up axis
+// and reads about +9.81 at rest. It was Z (gravity along -Z) before. An accelerometer
+// measures the reaction supporting it, which points up, so the sign stays +1.
+#define IMU_UP_AXIS 0
 #define IMU_UP_SIGN 1.0f
 #define GRAVITY 9.80665f
 
@@ -58,6 +62,7 @@ static uint8_t s_tx_power_cmd = 0;
 // Controller in use. Follows cmd_t.ctrl_mode while not ARMED, held while ARMED.
 static uint8_t s_ctrl_mode = CTRL_MANUAL;
 static ctrl_in_t s_ctrl_in = {};  // filled every loop by control_task
+static bool s_kick = false;       // breakaway burst holding the valve open (control/kick.h)
 
 // Flight phases. Inputs filled every loop by control_task; ref is the latest output.
 static flight_inputs_t s_flight_in = {};
@@ -113,14 +118,26 @@ static bool take_gains() {
 static uint8_t valve_demand(uint32_t now_ms) {
   uint8_t phase_was = flight_phase();
   s_ref = flight_update(now_ms, &s_flight_in);
+  s_kick = false;  // only the FLIGHT_TRACK path below may set it, every loop
   switch (s_ref.action) {
     case FLIGHT_MANUAL:
       return s_cmd.valve_pct;
-    case FLIGHT_TRACK:
-      if (phase_was == PHASE_IDLE) CONTROLLERS[s_ctrl_mode].reset();  // go: clean start
+    case FLIGHT_TRACK: {
+      if (phase_was == PHASE_IDLE) {  // go: clean start
+        CONTROLLERS[s_ctrl_mode].reset();
+        kick_reset();
+      }
       s_ctrl_in.z_sp = s_ref.z_sp;
       s_ctrl_in.vz_sp = s_ref.vz_sp;
-      return controller_run(s_ctrl_mode, &s_ctrl_in);
+      // The controller always runs, even during the breakaway burst, and the burst
+      // overrides its OUTPUT. Returning early instead would leave the cascade's
+      // integrators cold at 0 through the whole window and bump at the handover; running
+      // it means pid_step's anti-windup holds them while the output is pinned, which is
+      // what that logic is for. flight_phase() (not phase_was) is this loop's phase.
+      uint8_t u = controller_run(s_ctrl_mode, &s_ctrl_in);
+      s_kick = kick_active(now_ms, flight_phase(), s_ctrl_in.vz, controller_gains()->kick_s);
+      return s_kick ? 100 : u;
+    }
     default:
       return 0;
   }
@@ -132,7 +149,9 @@ static uint8_t health_bits(const sensors_t *sn) {
          (sn->servo_power ? HEALTH_SERVO_PWR : 0) |
          // Not a health bit: which range sensor this build talks to, so the dashboard can
          // label what it is plotting. Constant for the life of the firmware.
-         (range_is_lidar() ? HEALTH_LIDAR : 0);
+         (range_is_lidar() ? HEALTH_LIDAR : 0) |
+         // Not a health bit either: the breakaway burst is open right now
+         (s_kick ? HEALTH_KICK : 0);
 }
 
 // A hop in the air: the power protection lands it rather than shutting the valve
@@ -340,6 +359,7 @@ static void control_task(void *arg) {
     if (safety_state() != STATE_ARMED) {  // disarmed or FAILSAFE: any hop is over
       flight_reset();
       s_ref = {FLIGHT_MANUAL, NAN, NAN};
+      s_kick = false;  // valve_demand isn't called at all here, so clear it explicitly
     }
 
     if (loop_count++ % TELEMETRY_EVERY == 0) send_telemetry(sn, &imu, laser_z);
